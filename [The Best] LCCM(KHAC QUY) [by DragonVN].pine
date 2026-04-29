@@ -1,0 +1,310 @@
+//@version=5
+// © congduy3008
+indicator("[The Best] LCCM(KHAC QUY) [by DragonVN]",shorttitle = "[The Best] LCCM(KHAC QUY) [by DragonVN]", overlay=true, max_boxes_count=500,max_lines_count=500,max_labels_count=500,max_bars_back=500)
+
+LBL_DSP_KHACQUI ="Dynamic Support and Resistance(KQVN)"
+timeFrame = input.timeframe("240", title="High Time Frame", group=LBL_DSP_KHACQUI)
+plotHighLowHTF = input.bool(defval=true, title='Plot High/Low in 15 candle MTF', group= LBL_DSP_KHACQUI)
+pivotLookupHL  = input.int(defval=15, minval=1, maxval=21,title='Pivot Lookup',group= LBL_DSP_KHACQUI, tooltip='Minimum = 1, Maximum = 21')
+bolBarBreak  = input.bool(defval=true, title='Bar break 15 candles',group= LBL_DSP_KHACQUI)
+plotHighLow = input.bool(defval=true, title='Plot High/Low in 15 candle now',group= LBL_DSP_KHACQUI)
+plotHighLowHTF15 = input.bool(defval=true, title='Plot High/Low in 15 candle TF 15m',group= LBL_DSP_KHACQUI)
+plotHighLowHTF30 = input.bool(defval=true, title='Plot High/Low in 15 candle TF 30m',group= LBL_DSP_KHACQUI)
+plotHighLowHTF60 = input.bool(defval=true, title='Plot High/Low in 15 candle TF 60m',group= LBL_DSP_KHACQUI)
+bool showMitigated = input.bool(true, 'Show Mitigated Levels in gray',group= LBL_DSP_KHACQUI)
+int maxLinesback = input.int(3, 'Max Lines displayed',group= LBL_DSP_KHACQUI)
+alert_Break15Candle = input.bool(title='Alert With Break 15 Candles', defval=false, group='Alerts', tooltip='An alert will be sent when price highgest volume')
+alert_C7Candle =input.bool(title='Alert With C7cb Signal', defval=false, group='Alerts', tooltip='An alert will be sent when price goes C7cb signal.')
+
+bolShowAllEntrySignal = input(defval = false, title = "Show All Signal", group="Candles Signal", inline= "Config")
+bolC7cb = input(defval = false, title = "C7cb", group="Candles Signal", inline= "Candles Signal 01")
+bolC7tt = input(defval = false, title = "C7TT", group="Candles Signal", inline= "Candles Signal 01")
+
+//plotTarget_LCCM = input.bool(defval=false, title='Plot MT wave(Power)', group=LBL_DSP_KHACQUI, inline='Power Target')
+//plotShowAllTarget_LCCM = input.bool(defval=false, title='Show all MT wave(Power)', group=LBL_DSP_KHACQUI, inline='Power Target')
+
+/// SMA 20    
+plotSMA01 = input.bool(defval=false, title='Plot SMA 01', group='SMA')
+plotSMA02 = input.bool(defval=false, title='Plot SMA 02', group='SMA')
+len20 = input.int(20, minval=1, title="Length S01", group='SMA')
+len16 = input.int(16, minval=1, title="Length F02", group='SMA')
+src = input(close, title="Source",group='SMA')
+offset = input.int(title="Offset", defval=0, minval=-500, maxval=500, group='SMA')
+out = ta.sma(src, len20)
+out_16 = ta.sma(src,len16)
+plot(plotSMA01?out:na, title="SMA S01(20)", color=color.yellow,linewidth=1, offset=offset)
+plot(plotSMA02?out_16:na, title="SMA F02(16)", color=color.gray,linewidth=1, offset=offset)
+////
+var int _sw=20, var int _llcmSnR= 23,var int _snr=24
+//////
+var line [] _support = array.new_line(0)
+var line [] _resistance = array.new_line(0)
+var line [] _resMitigated = array.new_line(0)
+var line [] _supMitigated = array.new_line(0)
+// Define the timeframes
+timeframes = array.new_string(0)
+array.push(timeframes, "15")
+array.push(timeframes, "30")
+array.push(timeframes, "60")
+array.push(timeframes, "240")
+///
+tfInMinutes(simple string tf = "") =>
+    float chartTf =
+      timeframe.multiplier * (
+      timeframe.isseconds ? 1. / 60             :
+      timeframe.isminutes ? 1.                  :
+      timeframe.isdaily   ? 60. * 24            :
+      timeframe.isweekly  ? 60. * 24 * 7        :
+      timeframe.ismonthly ? 60. * 24 * 30.4375  : na)
+    float result = tf == "" ? chartTf : request.security(syminfo.tickerid, tf, chartTf)
+
+rp_security(_symbol, _res, _src) => request.security(_symbol, _res, _src[barstate.isconfirmed ? 0 : 1])
+valTimeframe= tfInMinutes(timeFrame)
+valTimeframeperiod= tfInMinutes(timeframe.period)
+////
+      
+isUp(index) =>
+    close[index] > open[index]
+
+isDown(index) =>
+    close[index] < open[index]
+
+isBodySmall_Base(index) =>
+    math.abs(close[index] - open[index]) <= math.abs(high[index] - low[index])*0.5 and math.abs(close[index] - open[index]) >= math.abs(high[index] - low[index])*0.05
+spread = math.abs(high - low)
+spread_co = math.abs(close - open)
+avg_spread = ta.sma(spread, pivotLookupHL)
+avg_spread_co = ta.sma(spread_co, pivotLookupHL)
+
+_controlline(_linesArray, _mitCond,_high, _low,_type)=>
+    if array.size(_linesArray) > 0
+        
+        for i = array.size(_linesArray) -1 to 0 by 1
+            _line = array.get(_linesArray, i)
+            _linePosiotion = line.get_y2(_line)
+            _lineRight = line.get_x2(_line)
+            _lineLow = line.get_y1(_line)
+            _lineHigh = line.get_y2(_line)
+            ///cond = ta.cross(src_c, _linePosiotion)
+            if _mitCond
+                if na or (bar_index == _lineRight and not((_high > _lineLow and _low < _lineLow) or (_high > _lineHigh and _low < _lineHigh)))
+                //if na or (bar_index == _lineRight and not cond)
+                    if i== array.size(_linesArray) -1
+                        line.set_x2(_line, bar_index + 1)
+                        line.set_width(_line,2)
+                    if i!= array.size(_linesArray) -1
+                        if array.size(_linesArray)>0
+                            _nextLine = array.get(_linesArray, i + 1)
+                            _nextLineRight = line.get_x1(_nextLine)
+                            //30
+                            _currentLineRight = line.get_x1(_line)
+                            // if _nextLineRight== _currentLineRight+1
+                            //     line.delete(_line)
+                            if _type ==_llcmSnR
+                                line.set_x2(_line, _nextLineRight)
+                            else if _type==_sw or _type== _snr
+                                line.set_x2(_line, bar_index + 1)     
+                        line.set_color(_line, color.gray)    
+                        line.set_width(_line,1)
+   
+                else   
+                    line.set_color(_line, color.gray)
+                    line.set_width(_line,1)
+            else
+                if na or (bar_index == _lineRight and not((_high > _lineLow and _low < _lineLow) or (_high > _lineHigh and _low < _lineHigh)))
+                //if na or (bar_index == _lineRight and not cond) 
+                    line.set_x2(_line, bar_index + 1)
+
+getHighgest(src, length, timeframe) =>
+    request.security(syminfo.tickerid, timeframe, ta.highest(src, length+1))
+getLowest(src, length, timeframe) =>
+    request.security(syminfo.tickerid, timeframe, ta.lowest(src, length+1))
+
+_vhighbar = ta.highest(high, pivotLookupHL+1)
+_vlowbar = ta.lowest(low, pivotLookupHL+1)
+var bool _f_break_down = na
+var bool _f_break_up = na
+/// Nen dung khung 15m
+if alert_Break15Candle and ((close>_vhighbar[1] and open < _vhighbar[1]) and not(close[1]>_vhighbar[2] and open[1] < _vhighbar[2]))
+    _f_break_up := true
+    if (high >out and low < out) or (high[1]>out[1] and low[1] < out[1])
+        if _f_break_down and close > out
+            alert('Rất quan trọng!!! Có tín hiệu break 15 nến mua mà trước đó là nến break giảm, và tăng xuất phát từ MA20 đấy Duy anh ơi!!', alert.freq_once_per_bar_close)
+            _f_break_down:=false
+        else    
+            alert('Quan trọng!!! Có tín hiệu break 15 nến tăng từ vùng MA20 có thể bắt đầu sóng tăng đấy anh Duy đẹp trai ơi!!', alert.freq_once_per_bar_close)
+    else
+        if _f_break_down and close > out
+            alert('Quan trọng!!! Có tín hiệu break 15 nến mua mà trước đó là nến break giảm đấy Duy anh ơi!!', alert.freq_once_per_bar_close)
+            _f_break_down:=false
+        else    
+            alert('Có tín hiệu break 15 nến mua đấy anh Duy đẹp trai ơi!!', alert.freq_once_per_bar_close)
+    
+else if alert_Break15Candle  and ((close<_vlowbar[1] and open > _vlowbar[1]) and not(close[1]<_vlowbar[2] and open[1] > _vlowbar[2]))
+    _f_break_down := true
+    if (high >out and low < out) or (high[1]>out[1] and low[1] < out[1])
+        if _f_break_up and close < out
+            alert('Rất quan trọng!!! Có tín hiệu break 15 nến giảm mà trước đó là nến break tăng, và giảm xuất phát từ MA20 đấy Duy anh ơi!!', alert.freq_once_per_bar_close)
+            _f_break_up:=false
+        else    
+            alert('Quan trọng!!! Có tín hiệu break 15 nến giảm từ vùng MA20 có thể bắt đầu sóng giảm đấy anh Duy đẹp trai ơi!!', alert.freq_once_per_bar_close)
+    else
+        if _f_break_up and close < out
+            alert('Quan trọng!!! Có tín hiệu break 15 nến bán mà trước đó là nến break tăng đấy Duy anh ơi!!', alert.freq_once_per_bar_close)
+            _f_break_up:=false
+        else
+            alert('Có tín hiệu break 15 nến bán đấy Duy anh ơi!!', alert.freq_once_per_bar_close)
+    
+barcolor(bolBarBreak and ((close>_vhighbar[1] and open < _vhighbar[1]) and not(close[1]>_vhighbar[2] and open[1] < _vhighbar[2])) ? color.purple : bolBarBreak and ((close<_vlowbar[1] and open > _vlowbar[1]) and not(close[1]<_vlowbar[2] and open[1] > _vlowbar[2])) ? color.purple:na , title="BBR")
+
+cond_crossH = ta.crossover(close, _vhighbar)
+cond_crossL = ta.crossunder(close, _vlowbar)
+barss_hh = ta.highestbars(high,pivotLookupHL+1)*-1
+barss_ll = ta.lowestbars(low,pivotLookupHL+1)*-1
+
+var float highestHighT = 0.
+var float lowestLowT = 0.
+if plotHighLowHTF and plotHighLow
+    if _vhighbar!= highestHighT 
+        resistanceLine = line.new(bar_index[barss_hh],high[barss_hh], bar_index, high[barss_hh], color=color.green, style= line.style_dashed, width = 1)
+        //supportLine = line.new(bar_index - 1, vwap_close, bar_index, vwap_close, color = color.green, style = line.style_solid, width = 1)
+        if cond_crossH
+            if array.size(_resMitigated) > maxLinesback
+                line.delete(array.shift(_resMitigated))
+            array.push(_resMitigated, resistanceLine)
+        else
+            if array.size(_resistance) > maxLinesback
+                line.delete(array.shift(_resistance))
+            array.push(_resistance, resistanceLine)
+        //labelHvalue = label.new( bar_index[barss_hh],high[barss_hh], text= "H-NOW" ,textcolor=color.gray, style = label.style_none,size = size.tiny)
+        highestHighT:=_vhighbar
+    if _vlowbar!= lowestLowT     
+        supportLine = line.new(bar_index[barss_ll], low[barss_ll], bar_index, low[barss_ll], color=color.red,style= line.style_dashed, width = 1)
+        if cond_crossL
+            if array.size(_supMitigated) > maxLinesback
+                line.delete(array.shift(_supMitigated))
+            array.push(_supMitigated, supportLine)
+        else
+            if array.size(_support) > maxLinesback
+                line.delete(array.shift(_support))
+            array.push(_support, supportLine)
+        //labelLvalue = label.new( bar_index[barss_ll],low[barss_ll], text= "L-NOW" ,textcolor=color.gray, style = label.style_none,size = size.tiny)
+        lowestLowT:=_vlowbar
+    if plotHighLow
+        _controlline(_support, showMitigated,high,low,_llcmSnR)
+        _controlline(_resistance, showMitigated,high,low,_llcmSnR)
+        _controlline(_supMitigated, showMitigated,high,low,_llcmSnR)
+        _controlline(_resMitigated, showMitigated,high,low,_llcmSnR) 
+
+for i = 0 to array.size(timeframes)-1
+    timeframe = array.get(timeframes, i)
+    
+    if timeframe == "15" and plotHighLowHTF and plotHighLowHTF15 and valTimeframeperiod < 15
+        var line highline = na
+        var line lowline = na
+        var label labelHvalue = na
+        var label labelLvalue = na
+        highestHigh = getHighgest(high, pivotLookupHL, "15")
+        lowestLow = getLowest(low, pivotLookupHL, "15")
+        highline := line.new(x1=bar_index[pivotLookupHL], y1=highestHigh[1], x2=bar_index, y2=highestHigh[1], color=color.green)
+        lowline := line.new(x1=bar_index[pivotLookupHL], y1=lowestLow[1], x2=bar_index, y2=lowestLow[1], color=color.red)
+        labelHvalue := label.new(bar_index-1,highestHigh[1], text= "H-M15" ,textcolor=color.gray, style = label.style_none,size = size.tiny)
+        labelLvalue := label.new(bar_index-1,lowestLow[1], text= "L-M15" ,textcolor=color.gray, style = label.style_none,size = size.tiny)
+        line.delete(highline[1])    
+        line.delete(lowline[1])    
+        label.delete(labelHvalue[1])    
+        label.delete(labelLvalue[1])    
+    else if timeframe == "30" and plotHighLowHTF and plotHighLowHTF30 and  valTimeframeperiod < 30
+        // var highestHigh = 0.0
+        // var highestHighBarTime = na.time
+        // var lowestLow = 0.05
+
+        // var lowestLowBarTime = na.time
+        var label labelHvalue = na
+        var label labelLvalue = na
+        var line highline = na
+        var line lowline = na
+        highestHigh = getHighgest(high, pivotLookupHL, "30")
+        lowestLow = getLowest(low, pivotLookupHL, "30")
+        highline := line.new(x1=bar_index[pivotLookupHL*2], y1=highestHigh[1], x2=bar_index, y2=highestHigh[1], color=color.green)
+        lowline := line.new(x1=bar_index[pivotLookupHL*2], y1=lowestLow[1], x2=bar_index, y2=lowestLow[1], color=color.red)
+        labelHvalue := label.new( bar_index[pivotLookupHL*2]-1,highestHigh[1], text= "H-M30" ,textcolor=color.gray, style = label.style_none,size = size.tiny)
+        labelLvalue := label.new(bar_index[pivotLookupHL*2]-1,lowestLow[1], text= "L-M30" ,textcolor=color.gray, style = label.style_none,size = size.tiny)
+        line.delete(highline[1])    
+        line.delete(lowline[1])    
+        label.delete(labelHvalue[1])    
+        label.delete(labelLvalue[1])
+    else if timeframe == "60" and plotHighLowHTF and plotHighLowHTF60 and  valTimeframeperiod < 60
+        var label labelHvalue = na
+        var label labelLvalue = na
+        var line highline = na
+        var line lowline = na
+        highestHigh = getHighgest(high, pivotLookupHL, "60")
+        lowestLow = getLowest(low, pivotLookupHL, "60")
+        highline := line.new(x1=bar_index[pivotLookupHL*3], y1=highestHigh[1], x2=bar_index, y2=highestHigh[1], color=color.green)
+        lowline := line.new(x1=bar_index[pivotLookupHL*3], y1=lowestLow[1], x2=bar_index, y2=lowestLow[1], color=color.red)
+        labelHvalue := label.new( bar_index[pivotLookupHL*3]-1,highestHigh[1], text= "H-M60" ,textcolor=color.gray, style = label.style_none,size = size.tiny)
+        labelLvalue := label.new( bar_index[pivotLookupHL*3]-1,lowestLow[1], text= "L-M60" ,textcolor=color.gray, style = label.style_none,size = size.tiny)
+        line.delete(highline[1])    
+        line.delete(lowline[1])    
+        label.delete(labelHvalue[1])    
+        label.delete(labelLvalue[1])
+    // else if timeframe == "60"
+    //     highestHigh := getHighgest(high, 15, "60")
+    //     lowestLow := getLowest(low, 15, "60")
+    // else if timeframe == "240"
+    //     highestHigh := getHighgest(high, 15, "240")
+    //     lowestLow := getLowest(low, 15, "240")
+/// Chiến sự dang tu duy
+// isBodySmall_BaseCS(index) =>
+//     math.abs(close[index] - open[index]) <= math.abs(high[index] - low[index])*0.3 and math.abs(close[index] - open[index]) >= math.abs(high[index] - low[index])*0.05
+// pinbar_bear = C_HasDnShadow[1] and C_HasDnShadow and high > math.max(close[1], open[1]) and isBodySmall_BaseCS(1) and isBodySmall_BaseCS(0)
+// pinbar_bull = C_HasUpShadow[1] and C_HasUpShadow and low < math.min(close[1], open[1]) and isBodySmall_BaseCS(1) and isBodySmall_BaseCS(0)
+// plotshape(pinbar_bull, style = shape.triangleup, location = location.belowbar, color = color.green, textcolor=color.green, size = size.tiny,title ="Pinbar Up", text ="\n Pinbar Up \n" ) // text = bullishNoSupply==true ? "No S Up" : bullishNoSupplyOutSide==true ? "No S Up Outside")
+// plotshape(pinbar_bear, style = shape.triangledown , location = location.abovebar, color = color.red, textcolor=color.red, size = size.tiny,title ="Pinbar Down",text = "\n Pinbar Down \n")//text = bearishNoDemand==true ? "No D Down" : bearishNoDemandOutSide==true ? "No D Down Outside")
+
+/// Stop Volume
+
+
+// // C7cb
+getBodyCandles(index) =>
+    math.abs(close[index] - open[index]) 
+
+var label labelC7cbup = na
+var label labelC7cbDown = na
+bullishC7cb= bolC7cb and getBodyCandles(2)> getBodyCandles(1) and getBodyCandles(1)> getBodyCandles(0) and isDown(1) and isDown(2) and (isBodySmall_Base(0) or spread_co < 0.5*avg_spread_co) and volume> volume[2]
+bearishC7cb= bolC7cb and getBodyCandles(2)> getBodyCandles(1) and getBodyCandles(1)> getBodyCandles(0) and isUp(1) and isUp(2) and  (isBodySmall_Base(0) or spread_co < 0.5*avg_spread_co) and volume> volume[2]
+if bullishC7cb
+    labelC7cbup:=label.new(bar_index, high,text = "C7cb",   yloc = yloc.belowbar, color = color.green, style = label.style_triangleup, size= size.tiny, textcolor = color.green)
+    label.set_size(id=labelC7cbup, size=size.tiny)
+    if alert_C7Candle
+        alert('Có tín hiệu C7cb vào timming nhé, canh mua nhé anh!!', alert.freq_once_per_bar_close)
+    if not bolShowAllEntrySignal
+        label.delete(labelC7cbup[1])
+if bearishC7cb
+    labelC7cbDown:=label.new(bar_index, high,text = "C7cb", yloc = yloc.abovebar, color = color.red, style = label.style_triangledown, size= size.tiny,  textcolor = color.red)    
+    label.set_size(id=labelC7cbDown, size=size.tiny)
+    if alert_C7Candle
+        alert('Có tín hiệu C7cb vào timming nhé, canh bán nhé anh!!', alert.freq_once_per_bar_close)
+    if not bolShowAllEntrySignal
+        label.delete(labelC7cbDown[1])
+
+// C7tt
+var label labelC7ttup = na
+var label labelC7ttDown = na
+bullishC7tt= bolC7tt and getBodyCandles(2)< getBodyCandles(1) and getBodyCandles(1)< getBodyCandles(0) and isDown(1) and isDown(2) and isDown(0)  and volume< volume[2] //and isUp(3)
+bearishC7tt= bolC7tt and getBodyCandles(2)< getBodyCandles(1) and getBodyCandles(1)< getBodyCandles(0) and isUp(1) and isUp(2) and isUp(0)  and volume< volume[2]// and isDown(3)
+if bullishC7tt
+    labelC7ttup:=label.new(bar_index, high,text = "C7TT",   yloc = yloc.belowbar, color = color.green, style = label.style_triangleup, size= size.tiny, textcolor = color.green)
+    label.set_size(id=labelC7ttup, size=size.tiny)
+    if alert_C7Candle
+        alert('Có tín hiệu C7TT vào timming nhé, canh mua nhé anh!!', alert.freq_once_per_bar_close)
+    if not bolShowAllEntrySignal
+        label.delete(labelC7ttup[1])
+if bearishC7tt
+    labelC7ttDown:=label.new(bar_index, high,text = "C7TT", yloc = yloc.abovebar, color = color.red, style = label.style_triangledown, size= size.tiny,  textcolor = color.red)    
+    label.set_size(id=labelC7ttDown, size=size.tiny)
+    if alert_C7Candle
+        alert('Có tín hiệu C7TT vào timming nhé, canh bán nhé anh!!', alert.freq_once_per_bar_close)
+    if not bolShowAllEntrySignal
+        label.delete(labelC7ttDown[1])
