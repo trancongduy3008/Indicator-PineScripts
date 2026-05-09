@@ -1,0 +1,449 @@
+//@version=5
+indicator("Engulfing Candles/OB/Keylevel", shorttitle = "Engulfing Candles/OB/Keylevel", overlay=true)
+
+
+prd = input.int(defval = 10, title="Pivot Period", minval = 4, maxval = 30, group = "Settings 🔨", tooltip="Used while calculating Pivot Points, checks left&right bars")
+ppsrc = input.string(defval = 'High/Low', title="Source", options = ['High/Low', 'Close/Open'], group = "Settings 🔨", tooltip="Source for Pivot Points")
+ChannelW = input.int(defval = 3, title = "Maximum Channel Width %", minval = 1, maxval = 8, group = "Settings 🔨", tooltip="Calculated using Highest/Lowest levels in 300 bars")
+minstrength = input.int(defval = 1, title = "Minimum Strength", minval = 1, group = "Settings 🔨", tooltip = "Channel must contain at least 2 Pivot Points")
+maxnumsr = input.int(defval = 3, title = "Maximum Number of S/R", minval = 1, maxval = 10, group = "Settings 🔨", tooltip = "Maximum number of Support/Resistance Channels to Show") - 1
+loopback = input.int(defval = 144, title = "Loopback Period", minval = 100, maxval = 400, group = "Settings 🔨", tooltip="While calculating S/R levels it checks Pivots in Loopback Period")
+res_col = input.color(defval = color.new(color.red, 60), title = "Resistance Color", group = "Colors 🟡🟢🟣")
+sup_col = input.color(defval = color.new(color.lime, 60), title = "Support Color", group = "Colors 🟡🟢🟣")
+inch_col = input.color(defval = color.new(color.gray, 60), title = "Color When Price in Channel", group = "Colors 🟡🟢🟣")
+showpp = input.bool(defval = false, title = "Show Pivot Points", group = "Extras ⏶⏷")
+showsrbroken = input.bool(defval = false, title = "Show Broken Support/Resistance", group = "Extras ⏶⏷")
+showthema1en = input.bool(defval = false, title = "MA 1", inline = "ma1")
+showthema1len = input.int(defval = 50, title = "", inline = "ma1")
+showthema1type = input.string(defval = "SMA", title = "", options = ["SMA", "EMA"], inline = "ma1")
+showthema2en = input.bool(defval = false, title = "MA 2", inline = "ma2")
+showthema2len = input.int(defval = 200, title = "", inline = "ma2")
+showthema2type = input.string(defval = "SMA", title = "", options = ["SMA", "EMA"], inline = "ma2")
+
+ma1 = showthema1en ? (showthema1type == "SMA" ? ta.sma(close, showthema1len) : ta.ema(close, showthema1len)) : na
+ma2 = showthema2en ? (showthema2type == "SMA" ? ta.sma(close, showthema2len) : ta.ema(close, showthema2len)) : na
+
+plot(ma1, color = not na(ma1) ? color.blue : na)
+plot(ma2, color = not na(ma2) ? color.red : na)
+
+// get Pivot High/low
+float src1 =  ppsrc == 'High/Low' ? high : math.max(close, open)
+float src2 =  ppsrc == 'High/Low' ? low: math.min(close, open)
+float ph = ta.pivothigh(src1, prd, prd)
+float pl = ta.pivotlow(src2, prd, prd) 
+
+// draw Pivot points
+plotshape(ph and showpp, text = "H",  style = shape.labeldown, color = na, textcolor = color.red, location = location.abovebar, offset = -prd)
+plotshape(pl and showpp, text = "L",  style = shape.labelup, color = na, textcolor = color.lime, location = location.belowbar, offset = -prd)
+
+//calculate maximum S/R channel width
+prdhighest =  ta.highest(300)
+prdlowest = ta.lowest(300)
+cwidth = (prdhighest - prdlowest) * ChannelW / 100
+
+// get/keep Pivot levels
+var pivotvals= array.new_float(0)
+var pivotlocs= array.new_float(0)
+if ph or pl
+    array.unshift(pivotvals, ph ? ph : pl)
+    array.unshift(pivotlocs, bar_index)
+    for x = array.size(pivotvals) - 1 to 0
+        if bar_index - array.get(pivotlocs, x) > loopback // remove old pivot points
+            array.pop(pivotvals)
+            array.pop(pivotlocs)
+            continue
+        break
+
+//find/create SR channel of a pivot point
+get_sr_vals(ind)=>
+    float lo = array.get(pivotvals, ind)
+    float hi = lo
+    int numpp = 0
+    for y = 0 to array.size(pivotvals) - 1
+        float cpp = array.get(pivotvals, y)
+        float wdth = cpp <= hi ? hi - cpp : cpp - lo
+        if wdth <= cwidth // fits the max channel width?
+            if cpp <= hi
+                lo := math.min(lo, cpp)
+            else
+                hi := math.max(hi, cpp)
+                
+            numpp := numpp + 20 // each pivot point added as 20
+    [hi, lo, numpp] 
+
+// keep old SR channels and calculate/sort new channels if we met new pivot point
+var suportresistance = array.new_float(20, 0) // min/max levels
+changeit(x, y)=>
+    tmp = array.get(suportresistance, y * 2)
+    array.set(suportresistance, y * 2, array.get(suportresistance, x * 2))
+    array.set(suportresistance, x * 2, tmp)
+    tmp := array.get(suportresistance, y * 2 + 1)
+    array.set(suportresistance, y * 2 + 1, array.get(suportresistance, x * 2 + 1))
+    array.set(suportresistance, x * 2 + 1, tmp)
+    
+if ph or pl
+    supres = array.new_float(0)  // number of pivot, strength, min/max levels
+    stren = array.new_float(10, 0)
+    // get levels and strengs
+    for x = 0 to array.size(pivotvals) - 1
+        [hi, lo, strength] = get_sr_vals(x)
+        array.push(supres, strength)
+        array.push(supres, hi)
+        array.push(supres, lo)
+    
+    // add each HL to strengh
+    for x = 0 to array.size(pivotvals) - 1
+        h = array.get(supres, x * 3 + 1)
+        l = array.get(supres, x * 3 + 2)
+        s = 0
+        for y = 0 to loopback
+            if (high[y] <= h and high[y] >= l) or
+               (low[y] <= h and low[y] >= l)
+                s := s + 1
+        array.set(supres, x * 3, array.get(supres, x * 3) + s)
+    
+    //reset SR levels
+    array.fill(suportresistance, 0)
+    // get strongest SRs
+    src = 0
+    for x = 0 to array.size(pivotvals) - 1
+        stv = -1. // value
+        stl = -1 // location
+        for y = 0 to array.size(pivotvals) - 1
+            if array.get(supres, y * 3) > stv and array.get(supres, y * 3) >= minstrength * 20
+                stv := array.get(supres, y * 3)
+                stl := y
+        if stl >= 0
+            //get sr level
+            hh = array.get(supres, stl * 3 + 1)
+            ll = array.get(supres, stl * 3 + 2)
+            array.set(suportresistance, src * 2, hh)
+            array.set(suportresistance, src * 2 + 1, ll)
+            array.set(stren, src, array.get(supres, stl * 3))
+            
+            // make included pivot points' strength zero 
+            for y = 0 to array.size(pivotvals) - 1
+                if (array.get(supres, y * 3 + 1) <= hh and array.get(supres, y * 3 + 1) >= ll) or
+                   (array.get(supres, y * 3 + 2) <= hh and array.get(supres, y * 3 + 2) >= ll)
+                    array.set(supres, y * 3, -1)
+
+            src += 1
+            if src >= 10
+                break
+    
+    for x = 0 to 8
+        for y = x + 1 to 9
+            if array.get(stren, y) > array.get(stren, x)
+                tmp = array.get(stren, y) 
+                array.set(stren, y, array.get(stren, x))
+                changeit(x, y)
+                
+    
+get_level(ind)=>
+    float ret = na
+    if ind < array.size(suportresistance)
+        if array.get(suportresistance, ind) != 0
+            ret := array.get(suportresistance, ind)
+    ret
+    
+get_color(ind)=>
+    color ret = na
+    if ind < array.size(suportresistance)
+        if array.get(suportresistance, ind) != 0
+            ret := array.get(suportresistance, ind) > close and array.get(suportresistance, ind + 1) > close ? res_col :
+                   array.get(suportresistance, ind) < close and array.get(suportresistance, ind + 1) < close ? sup_col :
+                   inch_col
+    ret
+
+var srchannels = array.new_box(10)
+for x = 0 to math.min(9, maxnumsr)
+    box.delete(array.get(srchannels, x))
+    srcol = get_color(x * 2)
+    if not na(srcol)
+        array.set(srchannels, x, 
+                  box.new(left = bar_index, top = get_level(x * 2), right = bar_index + 1, bottom = get_level(x * 2 + 1), 
+                          border_color = srcol, 
+                          border_width = 1,
+                          extend = extend.both, 
+                          bgcolor = srcol))
+
+resistancebroken = false
+supportbroken = false
+
+// check if it's not in a channel
+not_in_a_channel = true
+for x = 0 to math.min(9, maxnumsr)
+    if close <= array.get(suportresistance, x * 2) and close >= array.get(suportresistance, x * 2 + 1) 
+        not_in_a_channel := false
+
+// if price is not in a channel then check broken ones
+if not_in_a_channel
+    for x = 0 to math.min(9, maxnumsr)
+        if close[1] <= array.get(suportresistance, x * 2) and close > array.get(suportresistance, x * 2)
+            resistancebroken := true
+        if close[1] >= array.get(suportresistance, x * 2 + 1) and close < array.get(suportresistance, x * 2 + 1)
+            supportbroken := true
+
+alertcondition(resistancebroken, title = "Resistance Broken", message = "Resistance Broken")
+alertcondition(supportbroken, title = "Support Broken", message = "Support Broken")
+plotshape(showsrbroken and resistancebroken, style = shape.triangleup, location = location.belowbar, color = color.new(color.lime, 0), size = size.tiny)
+plotshape(showsrbroken and supportbroken, style = shape.triangledown, location = location.abovebar, color = color.new(color.red, 0), size = size.tiny)
+
+
+//Candle
+showcandle = input.bool(defval = true, title = "Show Candles Signal", group = "Extras ⏶⏷")
+C_DownTrend = true
+C_UpTrend = true
+var trendRule1 = "EMA55"
+var trendRule2 = "EMA55, EMA200"
+var trendRule = input.string(trendRule1, "Detect Trend Based On", options=[trendRule1, trendRule2, "No detection"])
+
+if trendRule == trendRule1
+	priceAvg = ta.ema(close, 55)
+	C_DownTrend := close < priceAvg
+	C_UpTrend := close > priceAvg
+
+if trendRule == trendRule2
+	ema200 = ta.ema(close, 200)
+	ema55 = ta.ema(close, 55)
+	C_DownTrend := close < ema55 and ema55 < ema200
+	C_UpTrend := close > ema55 and ema55 > ema200
+C_Len = 14 // ta.ema depth for bodyAvg
+C_ShadowPercent = 5.0 // size of shadows
+C_ShadowEqualsPercent = 100.0
+C_DojiBodyPercent = 5.0
+C_Factor = 2.0 // shows the number of times the shadow dominates the candlestick body
+
+C_BodyHi = math.max(close, open)
+C_BodyLo = math.min(close, open)
+C_Body = C_BodyHi - C_BodyLo
+C_BodyAvg = ta.ema(C_Body, C_Len)
+C_SmallBody = C_Body < C_BodyAvg
+C_LongBody = C_Body > C_BodyAvg
+C_UpShadow = high - C_BodyHi
+C_DnShadow = C_BodyLo - low
+C_HasUpShadow = C_UpShadow > C_ShadowPercent / 100 * C_Body
+C_HasDnShadow = C_DnShadow > C_ShadowPercent / 100 * C_Body
+C_WhiteBody = open < close
+C_BlackBody = open > close
+C_Range = high-low
+C_IsInsideBar = C_BodyHi[1] > C_BodyHi and C_BodyLo[1] < C_BodyLo
+C_BodyMiddle = C_Body / 2 + C_BodyLo
+C_ShadowEquals = C_UpShadow == C_DnShadow or (math.abs(C_UpShadow - C_DnShadow) / C_DnShadow * 100) < C_ShadowEqualsPercent and (math.abs(C_DnShadow - C_UpShadow) / C_UpShadow * 100) < C_ShadowEqualsPercent
+C_IsDojiBody = C_Range > 0 and C_Body <= C_Range * C_DojiBodyPercent / 100
+C_Doji = C_IsDojiBody and C_ShadowEquals
+
+patternLabelPosLow = low - (ta.atr(30) * 0.6)
+patternLabelPosHigh = high + (ta.atr(30) * 0.6)
+
+//float arrMax = array.max(suportresistance)
+//float arrMin = array.min(suportresistance)
+
+//inrange = ((low > arrMin and low < arrMax) or (high > arrMin and high < arrMax) or (low< arrMin and high > arrMax)) or ((low[1] > arrMin and low[1] < arrMax) or (high[1] > arrMin and high[1] < arrMax) or (low[1]< arrMin and high[1] > arrMax))
+
+label_color_bearish = input(color.red, "Label Color Bearish")
+C_EngulfingBearishNumberOfCandles = 2
+C_EngulfingBearish =showcandle and volume> volume[1] and C_UpTrend and C_BlackBody and C_LongBody and C_WhiteBody[1] and C_SmallBody[1] and close <= open[1] and open >= close[1] and ( close < open[1] or open > close[1] )
+alertcondition(C_EngulfingBearish, title = "New pattern detected", message = "New Engulfing – Bearish pattern detected")
+if C_EngulfingBearish
+    var ttBearishEngulfing = "Engulfing\nAt the end of a given uptrend, a reversal pattern will most likely appear. During the first day, this candlestick pattern uses a small body. It is then followed by a day where the candle body fully overtakes the body from the day before it and closes in the trend’s opposite direction. Although similar to the outside reversal chart pattern, it is not essential for this pattern to fully overtake the range (high to low), rather only the open and the close."
+    label.new(bar_index, patternLabelPosHigh, text="BE", style=label.style_label_down, color = label_color_bearish, textcolor=color.white, tooltip = ttBearishEngulfing)
+//bgcolor(ta.highest(C_EngulfingBearish?1:0, C_EngulfingBearishNumberOfCandles)!=0 ? color.new(color.red, 90) : na, offset=-(C_EngulfingBearishNumberOfCandles-1))
+label_color_bullish = input(color.blue, "Label Color Bullish")
+C_EngulfingBullishNumberOfCandles = 2
+C_EngulfingBullish =showcandle and  volume> volume[1] and C_DownTrend and C_WhiteBody and C_LongBody and C_BlackBody[1] and C_SmallBody[1] and close >= open[1] and open <= close[1] and ( close > open[1] or open < close[1] )
+alertcondition(C_EngulfingBullish, title = "New pattern detected", message = "New Engulfing – Bullish pattern detected")
+if C_EngulfingBullish
+    var ttBullishEngulfing = "Engulfing\nAt the end of a given downward trend, there will most likely be a reversal pattern. To distinguish the first day, this candlestick pattern uses a small body, followed by a day where the candle body fully overtakes the body from the day before, and closes in the trend’s opposite direction. Although similar to the outside reversal chart pattern, it is not essential for this pattern to completely overtake the range (high to low), rather only the open and the close."
+    label.new(bar_index, patternLabelPosLow, text="BE", style=label.style_label_up, color = label_color_bullish, textcolor=color.white, tooltip = ttBullishEngulfing)
+//bgcolor(ta.highest(C_EngulfingBullish?1:0, C_EngulfingBullishNumberOfCandles)!=0 ? color.new(color.blue, 90) : na, offset=-(C_EngulfingBullishNumberOfCandles-1))
+
+colors    = input.string(title = "Color Scheme", defval="DARK", options=["DARK", "BRIGHT"])
+ 
+periods   = input.int(5,     "Relevant Periods to identify OB")                // Required number of subsequent candles in the same direction to identify Order Block
+threshold = input.float(0.0,   "Min. Percent move to identify OB", step = 0.1)   // Required minimum % move (from potential OB close to last subsequent candle to identify Order Block)
+usewicks  = input.bool(false, "Use whole range [High/Low] for OB marking?" )    // Display High/Low range for each OB instead of Open/Low for Bullish / Open/High for Bearish
+showbull  = input.bool(true,  "Show latest Bullish Channel?")                   // Show Channel for latest Bullish OB?
+showbear  = input.bool(true,  "Show latest Bearish Channel?")                   // Show Channel for latest Bearish OB?
+showdocu  = input.bool(false, "Show Label for documentation tooltip?")          // Show Label which shows documentation as tooltip?
+info_pan  = input.bool(false, "Show Latest OB Panel?")                          // Show Info Panel with latest OB Stats
+
+avg_volume = ta.sma(volume,20)
+
+ob_period = periods + 1                                                    // Identify location of relevant Order Block candle
+absmove   = ((math.abs(close[ob_period] - close[1]))/close[ob_period]) * 100    // Calculate absolute percent move from potential OB to last candle of subsequent candles
+relmove   = absmove >= threshold                                           // Identify "Relevant move" by comparing the absolute move to the threshold
+
+// Color Scheme
+bullcolor = colors == "DARK"? color.green : color.green
+bearcolor = colors == "DARK"? color.red : color.red
+
+// Bullish Order Block Identification
+bullishOB = close[ob_period] < open[ob_period]                             // Determine potential Bullish OB candle (red candle)
+
+int upcandles  = 0
+for i = 1 to periods
+    upcandles := upcandles + (close[i] > open[i]? 1 : 0)                   // Determine color of subsequent candles (must all be green to identify a valid Bearish OB)
+float upvolcandles=0
+for i = 1 to periods
+    upvolcandles := upvolcandles + volume[i]
+float avgupvolcandles=0
+for i = 1 to periods    
+    avgupvolcandles := avgupvolcandles + avg_volume[i]
+    
+OB_bull_imbalance = low[ob_period-2] - high[ob_period] >0    
+OB_bull      = bullishOB and (upcandles == (periods)) and relmove and upvolcandles > avgupvolcandles and OB_bull_imbalance// Identification logic (red OB candle & subsequent green candles)
+OB_bull_high = OB_bull? usewicks? high[ob_period] : open[ob_period] : na   // Determine OB upper limit (Open or High depending on input)
+OB_bull_low  = OB_bull? low[ob_period]  : na                               // Determine OB lower limit (Low)
+OB_bull_avg  = (OB_bull_high + OB_bull_low)/2                              // Determine OB middle line
+
+
+// Bearish Order Block Identification
+bearishOB = close[ob_period] > open[ob_period]                             // Determine potential Bearish OB candle (green candle)
+
+int downcandles  = 0
+for i = 1 to periods
+    downcandles := downcandles + (close[i] < open[i]? 1 : 0)               // Determine color of subsequent candles (must all be red to identify a valid Bearish OB)
+float downvolcandles=0
+for i = 1 to periods
+    downvolcandles := downvolcandles + volume[i]
+float avgdownvolcandles=0
+for i = 1 to periods    
+    avgdownvolcandles := avgdownvolcandles + avg_volume[i]
+
+OB_bear_imbalance = low[ob_period] - high[ob_period-2] >0     
+OB_bear      = bearishOB and (downcandles == (periods)) and relmove and downvolcandles > avgdownvolcandles// Identification logic (green OB candle & subsequent green candles)
+OB_bear_high = OB_bear? high[ob_period] : na                               // Determine OB upper limit (High)
+OB_bear_low  = OB_bear? usewicks? low[ob_period] : open[ob_period] : na    // Determine OB lower limit (Open or Low depending on input)
+OB_bear_avg  = (OB_bear_low + OB_bear_high)/2                              // Determine OB middle line
+
+
+// Plotting
+
+plotshape(OB_bull, title="Bullish OB", style = shape.triangleup,   color = bullcolor, textcolor = bullcolor, size = size.tiny, location = location.belowbar, offset = -ob_period, text = "Bullish OB")     // Bullish OB Indicator
+bull1 = plot(OB_bull_high, title="Bullish OB High", style = plot.style_linebr, color = bullcolor, offset = -ob_period, linewidth = 3)                                               // Bullish OB Upper Limit
+bull2 = plot(OB_bull_low,  title="Bullish OB Low",  style = plot.style_linebr, color = bullcolor, offset = -ob_period, linewidth = 3)                                               // Bullish OB Lower Limit
+fill(bull1, bull2, color=bullcolor, transp = 0, title = "Bullish OB fill")                                                                                                          // Fill Bullish OB
+plotshape(OB_bull_avg, title="Bullish OB Average", style = shape.cross,   color = bullcolor, size = size.normal, location = location.absolute, offset = -ob_period)                 // Bullish OB Average
+
+
+plotshape(OB_bear, title="Bearish OB", style = shape.triangledown, color = bearcolor, textcolor = bearcolor,  size = size.tiny, location = location.abovebar, offset = -ob_period, text = "Bearish OB")     // Bearish OB Indicator
+bear1 = plot(OB_bear_low,  title="Bearish OB Low",  style = plot.style_linebr, color = bearcolor, offset = -ob_period, linewidth = 3)                                                // Bearish OB Lower Limit
+bear2 = plot(OB_bear_high, title="Bearish OB High", style = plot.style_linebr, color = bearcolor, offset = -ob_period, linewidth = 3)                                                // Bearish OB Upper Limit
+fill(bear1, bear2, color=bearcolor, transp = 0, title = "Bearish OB fill")                                                                                                           // Fill Bearish OB
+plotshape(OB_bear_avg, title="Bearish OB Average", style = shape.cross,   color = bearcolor, size = size.normal, location = location.absolute, offset = -ob_period)                  // Bullish OB Average
+
+var line linebull1 = na       // Bullish OB average 
+var line linebull2 = na       // Bullish OB open
+var line linebull3 = na       // Bullish OB low
+var line linebear1 = na       // Bearish OB average
+var line linebear2 = na       // Bearish OB high
+var line linebear3 = na       // Bearish OB open
+
+
+if OB_bull and showbull
+    line.delete(linebull1)
+    linebull1 := line.new(x1 = bar_index, y1 = OB_bull_avg, x2 = bar_index - 1, y2 = OB_bull_avg, extend = extend.left, color = bullcolor, style = line.style_solid, width = 1)
+    
+    line.delete(linebull2)
+    linebull2 := line.new(x1 = bar_index, y1 = OB_bull_high, x2 = bar_index - 1, y2 = OB_bull_high, extend = extend.left, color = bullcolor, style = line.style_dashed, width = 1)
+    
+    line.delete(linebull3)
+    linebull3 := line.new(x1 = bar_index, y1 = OB_bull_low, x2 = bar_index - 1, y2 = OB_bull_low, extend = extend.left, color = bullcolor, style = line.style_dashed, width = 1)
+
+if OB_bear and showbear
+    line.delete(linebear1)
+    linebear1 := line.new(x1 = bar_index, y1 = OB_bear_avg, x2 = bar_index - 1, y2 = OB_bear_avg, extend = extend.left, color = bearcolor,  style = line.style_solid, width = 1)
+    
+    line.delete(linebear2)
+    linebear2 := line.new(x1 = bar_index, y1 = OB_bear_high, x2 = bar_index - 1, y2 = OB_bear_high, extend = extend.left, color = bearcolor,  style = line.style_dashed, width = 1)
+    
+    line.delete(linebear3)
+    linebear3 := line.new(x1 = bar_index, y1 = OB_bear_low, x2 = bar_index - 1, y2 = OB_bear_low, extend = extend.left, color = bearcolor,  style = line.style_dashed, width = 1)
+
+
+// Alerts for Order Blocks Detection
+
+alertcondition(OB_bull, title='New Bullish OB detected', message='New Bullish OB detected - This is NOT a BUY signal!')
+alertcondition(OB_bear, title='New Bearish OB detected', message='New Bearish OB detected - This is NOT a SELL signal!')
+
+// Print latest Order Blocks in Data Window
+
+var latest_bull_high = 0.0         // Variable to keep latest Bull OB high
+var latest_bull_avg  = 0.0         // Variable to keep latest Bull OB average
+var latest_bull_low  = 0.0         // Variable to keep latest Bull OB low
+var latest_bear_high = 0.0         // Variable to keep latest Bear OB high
+var latest_bear_avg  = 0.0         // Variable to keep latest Bear OB average
+var latest_bear_low  = 0.0         // Variable to keep latest Bear OB low
+
+// Assign latest values to variables
+if OB_bull_high > 0
+    latest_bull_high := OB_bull_high
+
+if OB_bull_avg > 0
+    latest_bull_avg := OB_bull_avg
+
+if OB_bull_low > 0
+    latest_bull_low := OB_bull_low
+
+if OB_bear_high > 0
+    latest_bear_high := OB_bear_high
+    
+if OB_bear_avg > 0
+    latest_bear_avg := OB_bear_avg
+    
+if OB_bear_low > 0
+    latest_bear_low := OB_bear_low
+
+// Plot invisible characters to be able to show the values in the Data Window
+plotchar(latest_bull_high, char = ' ', location = location.abovebar, color = #777777, transp = 100, size = size.tiny, title = "Latest Bull High")
+plotchar(latest_bull_avg,  char = ' ', location = location.abovebar, color = #777777, transp = 100, size = size.tiny, title = "Latest Bull Avg")
+plotchar(latest_bull_low,  char = ' ', location = location.abovebar, color = #777777, transp = 100, size = size.tiny, title = "Latest Bull Low")
+plotchar(latest_bear_high, char = ' ', location = location.abovebar, color = #777777, transp = 100, size = size.tiny, title = "Latest Bear High")
+plotchar(latest_bear_avg,  char = ' ', location = location.abovebar, color = #777777, transp = 100, size = size.tiny, title = "Latest Bear Avg")
+plotchar(latest_bear_low,  char = ' ', location = location.abovebar, color = #777777, transp = 100, size = size.tiny, title = "Latest Bear Low")
+
+
+//InfoPanel for latest Order Blocks
+
+draw_InfoPanel(_text, _x, _y, font_size)=>
+    var label la_panel = na
+    label.delete(la_panel)
+    la_panel := label.new(
+         x=_x, y=_y, 
+         text=_text, xloc=xloc.bar_time, yloc=yloc.price, 
+         color=color.new(#383838, 5), style=label.style_label_left, textcolor=color.white, size=font_size)
+
+info_panel_x = time_close + math.round(ta.change(time) * 100)
+info_panel_y = close
+
+title = "LATEST ORDER BLOCKS"
+row0 = "-----------------------------------------------------"
+row1 = ' Bullish - High: ' + str.tostring(latest_bull_high, '#.##')
+row2 = ' Bullish - Avg: ' + str.tostring(latest_bull_avg, '#.##')
+row3 = ' Bullish - Low: ' + str.tostring(latest_bull_low, '#.##')
+row4 = "-----------------------------------------------------"
+row5 = ' Bearish - High: ' + str.tostring(latest_bear_high, '#.##')
+row6 = ' Bearish - Avg: ' + str.tostring(latest_bear_avg, '#.##')
+row7 = ' Bearish - Low: ' + str.tostring(latest_bear_low, '#.##')
+
+panel_text = '\n' + title + '\n' + row0 + '\n' + row1 + '\n' + row2 + '\n' + row3 + '\n' + row4 + '\n\n' + row5 + '\n' + row6 + '\n' + row7 + '\n'
+
+if info_pan
+    draw_InfoPanel(panel_text, info_panel_x, info_panel_y, size.normal)
+
+
+// === Label for Documentation/Tooltip ===
+chper = time - time[1]
+chper := ta.change(chper) > 0 ? chper[1] : chper
+
+// === Tooltip text ===
+
+var vartooltip = "Indicator to help identifying instituational Order Blocks. Often these blocks signal the beginning of a strong move, but there is a high probability, that these prices will be revisited at a later point in time again and therefore are interesting levels to place limit orders. \nBullish Order block is the last down candle before a sequence of up candles. \nBearish Order Block is the last up candle before a sequence of down candles. \nIn the settings the number of required sequential candles can be adjusted. \nFurthermore a %-threshold can be entered which the sequential move needs to achieve in order to validate a relevant Order Block. \nChannels for the last Bullish/Bearish Block can be shown/hidden."
+
+// === Print Label ===
+var label l_docu = na
+label.delete(l_docu)
+
+if showdocu
+    l_docu := label.new(x = time + chper * 35, y = close, text = "DOCU OB", color=color.gray, textcolor=color.white, style=label.style_label_center, xloc = xloc.bar_time, yloc=yloc.price, size=size.tiny, textalign = text.align_left, tooltip = vartooltip)
